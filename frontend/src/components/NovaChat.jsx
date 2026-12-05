@@ -12,7 +12,7 @@ import Icon from './Icon';
 import { NovaIndicator, DictIndicator } from './A11yAssistant';
 
 // El botón flotante se ve en toda la tienda, con o sin sesión; no en el panel de empresa.
-// El panel también se abre con la tecla J (o Alt + J) en cualquier página.
+// El panel también se abre con Alt + J en cualquier página (la J sola, solo con el narrador de la tienda).
 const HIDE_ON = /^\/empresa/;
 const QUICK = ['¿Qué categorías tienen?', 'Monitor de menos de 1500 soles', '¿Qué laptop tiene más RAM?', '¿Dónde está mi pedido?', '¿Qué productos están en oferta?', '¿Cómo pago mi pedido?', '¿Cuánto cuesta el envío?', '¿Puedo pedir factura?'];
 const SHORTCUTS = [
@@ -88,10 +88,10 @@ export default function NovaChat() {
     <>
       {!chat.open && !HIDE_ON.test(path) && (
         <button type="button" ref={openerRef} className="nc-fab" onClick={() => { typeFocus.current = true; chat.setOpen(true); }}
-          aria-label="Hablar con Nova, asistente de la tienda. Atajo: tecla J" aria-keyshortcuts="J" title="Hablar con Nova (J)">
+          aria-label="Hablar con Nova, asistente de la tienda. Atajo: Alt + J" aria-keyshortcuts="Alt+J" title="Hablar con Nova (Alt + J)">
           <span className="nc-fab-orb" aria-hidden="true"><Icon name="sparkle" size={16} /></span>
           <span className="nc-fab-text">Hablar con Nova</span>
-          <kbd className="nc-fab-key" aria-hidden="true">J</kbd>
+          <kbd className="nc-fab-key" aria-hidden="true">Alt+J</kbd>
         </button>
       )}
 
@@ -101,7 +101,7 @@ export default function NovaChat() {
       <DictIndicator />
 
       {chat.open && (
-        <aside className="nc-panel" ref={panelRef} tabIndex={-1} role="dialog" aria-label="Nova, asistente de NovaTech. Pulsa J o Escape para cerrar" aria-keyshortcuts="J Escape" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
+        <aside className="nc-panel" ref={panelRef} tabIndex={-1} role="dialog" aria-label="Nova, asistente de NovaTech. Pulsa Escape o Alt + J para cerrar" aria-keyshortcuts="Alt+J Escape" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
           <header className="nc-head">
             <span className="nc-avatar" aria-hidden="true"><Icon name="sparkle" size={20} /></span>
             <div className="nc-title">
@@ -158,11 +158,11 @@ export default function NovaChat() {
           </div>
 
           {menu && (
-            <div className="nc-menu" role="menu" aria-label="Preguntas rápidas y accesos">
+            <div className="nc-menu" role="group" aria-label="Preguntas rápidas y accesos">
               <span className="nc-menu-title">Preguntas rápidas</span>
-              {QUICK.map((q) => <button key={q} type="button" role="menuitem" onClick={() => send(q)}>{q}</button>)}
+              {QUICK.map((q) => <button key={q} type="button" onClick={() => send(q)}>{q}</button>)}
               <span className="nc-menu-title">Accesos directos</span>
-              <div className="nc-menu-grid">{SHORTCUTS.map((s) => <button key={s.label} type="button" role="menuitem" onClick={() => { setMenu(false); act(s); }}><Icon name={s.icon} size={16} /> {s.label}</button>)}</div>
+              <div className="nc-menu-grid">{SHORTCUTS.map((s) => <button key={s.label} type="button" onClick={() => { setMenu(false); act(s); }}><Icon name={s.icon} size={16} /> {s.label}</button>)}</div>
             </div>
           )}
 
