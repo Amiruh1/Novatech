@@ -22,15 +22,65 @@ const KEY = 'nt_a11y';
 // El narrador empieza apagado en cada visita: se activa con F en el asistente (o desde la barra «Tus ayudas»).
 // sinAccesibilidad: respondió «No» a «¿Usted es una persona con discapacidad visual?»: se ocultan el botón
 // «Accesibilidad» y «Escuchar producto» (Alt + A sigue abriendo el asistente; con F vuelven a aparecer).
-const DEFAULTS = { narrador: false, ocultarAsistente: false, sinAccesibilidad: false };
-// Se guardan «No volver a preguntar» y la respuesta «No».
-const read = () => { try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); return { ...DEFAULTS, ...(typeof s.ocultarAsistente === 'boolean' && { ocultarAsistente: s.ocultarAsistente }), ...(typeof s.sinAccesibilidad === 'boolean' && { sinAccesibilidad: s.sinAccesibilidad }) }; } catch { return DEFAULTS; } };
-const write = (v) => { try { localStorage.setItem(KEY, JSON.stringify({ ocultarAsistente: !!v.ocultarAsistente, sinAccesibilidad: !!v.sinAccesibilidad })); } catch {} };
+// Visión reducida (WCAG 1.4.4, 1.4.6, 1.4.12, 2.4.7, 2.5.5, 2.3.3): texto (100 a 200 %), alto contraste,
+// foco y controles grandes, espaciado del texto y sin animaciones. lector: usa su propio lector de pantalla
+// (NVDA, JAWS, VoiceOver…): la tienda no habla por su cuenta ni usa atajos de una sola letra.
+export const TEXT_SIZES = [100, 125, 150, 200];
+const DISPLAY = { texto: 100, contraste: false, foco: false, espaciado: false, quieto: false };
+const DEFAULTS = { narrador: false, ocultarAsistente: false, sinAccesibilidad: false, lector: false, ...DISPLAY };
+const BOOLS = ['ocultarAsistente', 'sinAccesibilidad', 'lector', 'contraste', 'foco', 'espaciado', 'quieto'];
+// Se guardan «No volver a preguntar», la respuesta «No», el lector de pantalla y las opciones de visualización.
+const read = () => {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+    const out = { ...DEFAULTS };
+    BOOLS.forEach((k) => { if (typeof s[k] === 'boolean') out[k] = s[k]; });
+    if (TEXT_SIZES.includes(s.texto)) out.texto = s.texto;
+    return out;
+  } catch { return DEFAULTS; }
+};
+const write = (v) => { try { const o = { texto: v.texto }; BOOLS.forEach((k) => { o[k] = !!v[k]; }); localStorage.setItem(KEY, JSON.stringify(o)); } catch {} };
+// Texto ampliado (zoom en <body>): las media queries miden la ventana real, no el ancho ampliado. Se escalan
+// sus anchos por el mismo factor para que al 150 % o 200 % la página use el diseño de tablet o móvil, como
+// con el zoom del navegador (WCAG 1.4.10, sin desplazamiento horizontal).
+let mediaZoom = 1;
+const scaleMedia = (z) => {
+  if (z === mediaZoom) return;
+  const f = z / mediaZoom;
+  const walk = (rules) => {
+    for (const r of rules) {
+      if (r.type === 4 /* CSSMediaRule */ && /width/.test(r.media.mediaText)) {
+        const txt = r.media.mediaText.replace(/((?:min|max)-width:\s*)([\d.]+)px/g, (_, k, n) => `${k}${+(n * f).toFixed(3)}px`);
+        if (txt !== r.media.mediaText) r.media.mediaText = txt;
+      }
+      // vh / vw también se amplían con el zoom: se dividen por el factor para que las ventanas quepan en pantalla.
+      if (r.type === 1 /* CSSStyleRule */ && /\d(?:d|s|l)?v[hw]/.test(r.style.cssText)) {
+        for (let i = 0; i < r.style.length; i++) {
+          const prop = r.style[i];
+          const v = r.style.getPropertyValue(prop);
+          if (/\d(?:d|s|l)?v[hw]/.test(v)) r.style.setProperty(prop, v.replace(/([\d.]+)((?:d|s|l)?v[hw])/g, (_, n, u) => `${+(n / f).toFixed(3)}${u}`), r.style.getPropertyPriority(prop));
+        }
+      }
+      if (r.cssRules) walk(r.cssRules);
+    }
+  };
+  for (const sh of document.styleSheets) { try { walk(sh.cssRules); } catch { /* hoja de otro origen */ } }
+  mediaZoom = z;
+};
+// Clases en <html> según las opciones de visualización (estilos en store.css).
+const applyDisplay = (p) => {
+  scaleMedia((p.texto || 100) / 100);
+  const c = document.documentElement.classList;
+  TEXT_SIZES.forEach((t) => c.toggle(`a11y-t${t}`, p.texto === t && t !== 100));
+  c.toggle('a11y-lectura', !!p.contraste);
+  c.toggle('a11y-nav', !!p.foco);
+  c.toggle('a11y-espaciado', !!p.espaciado);
+  c.toggle('a11y-quieto', !!p.quieto);
+};
+export const RESET_DISPLAY = DISPLAY;
 const plain = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 export const soles = (n) => `${Number(n || 0).toLocaleString('es-PE', { minimumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2, maximumFractionDigits: 2 })} soles`;
 
-// Controles en los que las flechas conservan su comportamiento habitual.
-const KEEP_ARROWS = 'input:not([type="checkbox"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"], [role="combobox"], [role="listbox"] *, [role="radiogroup"] *, [role="slider"], [role="tablist"] *, [role="menu"] *, input[type="range"]';
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden';
 // Enfoca sin mover la página. Solo si el control quedó fuera de la pantalla se desplaza lo mínimo para verlo.
@@ -44,21 +94,21 @@ export const focusables =(root) => [...root.querySelectorAll(FOCUSABLE)].filter(
 
 export const GUIDE = [
   'Guía de accesibilidad de NovaTech.',
-  'Para moverte usa las flechas: flecha abajo o derecha va al siguiente control, y flecha arriba o izquierda al anterior. Enter activa botones y enlaces, y también marca o desmarca las casillas.',
-  'Si estás escribiendo en un campo, flecha abajo o arriba te saca de él.',
-  'Al elegir una sección con Enter, te llevo directamente al item seleccionado.',
+  'Para moverte usa la tecla Tab: Tab va al siguiente control y Mayúsculas más Tab al anterior. Enter activa botones y enlaces; Espacio o Enter marcan las casillas. Las flechas desplazan la página y, dentro de un grupo de opciones, eligen una opción. Escape cierra las ventanas.',
+  'Al elegir una sección con Enter, te llevo directamente al primer producto.',
   'Para comprar: en cada producto te digo su nombre y su precio; pulsa Enter para agregarlo al carrito. Después pulsa F para ir al carrito, o J para seguir comprando.',
-  'En el carrito te pregunto si quieres pagar: pulsa J y di sí o no. Para eliminar un artículo, baja con la flecha hasta Eliminar y pulsa Enter.',
-  'En el pago te guío por voz: después de cada pregunta suena un tono y respondes hablando. Puedes decir anterior para corregir, siguiente para saltar un dato opcional, o cancelar para seguir con el teclado; si cancelas, pulsa G para que te vuelva a guiar. La contraseña, el número de tarjeta y el código de seguridad siempre se escriben con el teclado.',
-  'Pulsa J para hablar con Nova: se abre su panel y el micrófono se enciende solo. Pregúntale, por ejemplo, monitor de menos de 1500 soles. Di repite para volver a escuchar la respuesta, y terminar, o vuelve a pulsar J, para cerrar.'
+  'En el carrito te pregunto si quieres pagar: pulsa J y di sí o no. Para eliminar un artículo, avanza con Tab hasta Eliminar y pulsa Enter.',
+  'En el pago te guío por voz: después de cada pregunta suena un tono y respondes hablando. Puedes decir anterior para corregir, siguiente para saltar un dato opcional, o cancelar para seguir con el teclado; si cancelas, pulsa Alt más G para que te vuelva a guiar. La contraseña, el número de tarjeta y el código de seguridad siempre se escriben con el teclado.',
+  'Pulsa J, o Alt más J, para hablar con Nova: se abre su panel y el micrófono se enciende solo. Pregúntale, por ejemplo, monitor de menos de 1500 soles. Di repite para volver a escuchar la respuesta, y terminar, o vuelve a pulsar J, para cerrar.',
+  'Las teclas de una sola letra solo funcionan con este narrador activo. Alt más A abre las opciones de accesibilidad.'
 ].join(' ');
 
 const PAGE_HELP = [
-  [/^\/$/, 'Página de inicio. Tiene promociones, categorías, productos destacados, ofertas y lo más nuevo. Con las flechas recorres los enlaces; cada producto tiene botones de favorito, comparar y agregar al carrito.'],
-  [/^\/(tienda|categoria|ofertas)/, 'Catálogo de productos. A la izquierda están los filtros por precio, marca, disponibilidad y características; arriba puedes ordenar los resultados. Usa las flechas para pasar de un producto a otro. Con el narrador, Enter sobre un producto lo agrega al carrito; después F te lleva al carrito y J sigue con el producto siguiente. Favorito y comparar están con la tecla Tab.'],
+  [/^\/$/, 'Página de inicio. Tiene promociones, categorías, productos destacados, ofertas y lo más nuevo. Con Tab recorres los enlaces; cada producto tiene botones de favorito, comparar y agregar al carrito.'],
+  [/^\/(tienda|categoria|ofertas)/, 'Catálogo de productos. A la izquierda están los filtros por precio, marca, disponibilidad y características; arriba puedes ordenar los resultados. Usa Tab para pasar de un producto a otro; cada uno tiene favorito, comparar y agregar al carrito. Con el narrador, Enter sobre el nombre de un producto lo agrega al carrito; después F te lleva al carrito y J sigue con el producto siguiente.'],
   [/^\/producto/, 'Ficha del producto. Tiene la galería de fotos, el precio, el stock, la cantidad y los botones Añadir al carrito y Comprar ahora. Más abajo están la descripción, las especificaciones y productos relacionados. Pulsa Escuchar producto para oír el resumen.'],
-  [/^\/carrito/, 'Carrito de compras. Con las flechas pasas por cada artículo y su botón Eliminar; Enter sobre Eliminar lo quita. Para pagar, pulsa J y di sí; si dices no, vuelves a la tienda. Las cantidades se cambian con la tecla Tab.'],
-  [/^\/checkout/, 'Finalizar compra, en tres pasos: datos y dirección de envío, método de pago, y confirmación. Con el narrador te guío por voz en cada paso; si dejaste la guía, pulsa G para retomarla. Enter sobre una dirección continúa al pago. El número de tarjeta y el código de seguridad se escriben con el teclado y nunca se leen en voz alta.'],
+  [/^\/carrito/, 'Carrito de compras. Con Tab pasas por cada artículo, su cantidad y su botón Eliminar; Enter sobre Eliminar lo quita. Para pagar, pulsa J y di sí; si dices no, vuelves a la tienda.'],
+  [/^\/checkout/, 'Finalizar compra, en tres pasos: datos y dirección de envío, método de pago, y confirmación. Con el narrador te guío por voz en cada paso; si dejaste la guía, pulsa Alt más G para retomarla. Enter sobre una dirección continúa al pago. El número de tarjeta y el código de seguridad se escriben con el teclado y nunca se leen en voz alta.'],
   [/^\/comparar/, 'Comparador de productos. Cada columna es un producto, con su precio, stock y botón agregar. Las filas resaltadas son las diferencias en procesador, memoria, almacenamiento, gráficos, conectividad y batería.'],
   [/^\/mis-compras/, 'Mis pedidos. Cada pedido se despliega para ver el seguimiento, los productos y descargar el comprobante cuando el pago está confirmado.'],
   [/^\/favoritos/, 'Tus productos favoritos guardados.'],
@@ -69,27 +119,27 @@ const cartSummary = (cart, subtotal) => {
   const units = cart.reduce((n, i) => n + i.cantidad, 0);
   return `Estás en tu carrito. Tienes ${units} ${units === 1 ? 'unidad' : 'unidades'} por ${soles(subtotal)}. `
     + '¿Quisiera proceder con el pago? Presione la tecla J para activar el micrófono y diga sí o no. '
-    + 'Si desea eliminar un artículo, baje con la flecha hasta Eliminar y presione Enter.';
+    + 'Si desea eliminar un artículo, avance con Tab hasta Eliminar y presione Enter.';
 };
-export const pageHelp = (path) => (PAGE_HELP.find(([rx]) => rx.test(path))?.[1]) || 'Página de NovaTech. Usa las flechas para recorrer los controles.';
+export const pageHelp = (path) => (PAGE_HELP.find(([rx]) => rx.test(path))?.[1]) || 'Página de NovaTech. Usa Tab para recorrer los controles.';
 
 // Guía corta: al pulsar F se dice solo lo básico y lo de la página actual; al pasar a otra página, lo de esa
 // página. (La guía completa sigue en «Escuchar ayuda de esta página» y preguntándole a Nova «ayuda».)
 const PAGE_TIPS = [
-  [/^\/$/, 'Estás en el inicio. Baja con las flechas para recorrer ofertas y productos; Enter abre lo que elijas.'],
-  [/^\/ofertas/, 'Estás en Ofertas. Con las flechas pasas de un producto a otro; Enter lo agrega al carrito.'],
-  [/^\/(tienda|categoria)/, 'Estás en el catálogo. Con las flechas pasas de un producto a otro; Enter lo agrega al carrito.'],
-  [/^\/producto/, 'Estás en la ficha del producto. Baja con las flechas para escuchar el precio y agregarlo al carrito.'],
-  [/^\/comparar/, 'Estás en el comparador. Con las flechas recorres los productos y sus diferencias.'],
-  [/^\/mis-compras/, 'Estás en Mis pedidos. Con las flechas recorres tus pedidos; Enter abre el detalle.'],
-  [/^\/favoritos/, 'Estás en tus favoritos. Con las flechas recorres los productos guardados.'],
-  [/^\/configuracion/, 'Estás en Mi cuenta. Con las flechas eliges perfil, seguridad, direcciones o apariencia.'],
+  [/^\/$/, 'Estás en el inicio. Avanza con Tab por ofertas y productos; Enter abre lo que elijas.'],
+  [/^\/ofertas/, 'Estás en Ofertas. Con Tab pasas de un producto a otro; Enter lo agrega al carrito.'],
+  [/^\/(tienda|categoria)/, 'Estás en el catálogo. Con Tab pasas de un producto a otro; Enter lo agrega al carrito.'],
+  [/^\/producto/, 'Estás en la ficha del producto. Avanza con Tab para escuchar el precio y agregarlo al carrito.'],
+  [/^\/comparar/, 'Estás en el comparador. Con Tab recorres los productos y sus diferencias.'],
+  [/^\/mis-compras/, 'Estás en Mis pedidos. Con Tab recorres tus pedidos; Enter abre el detalle.'],
+  [/^\/favoritos/, 'Estás en tus favoritos. Con Tab recorres los productos guardados.'],
+  [/^\/configuracion/, 'Estás en Mi cuenta. Con Tab eliges perfil, seguridad, direcciones o apariencia.'],
   [/^\/carrito/, 'Estás en tu carrito.'],
   [/^\/checkout/, 'Estás en el pago. Te guío por voz paso a paso.'],
 ];
-export const pageTip = (path) => (PAGE_TIPS.find(([rx]) => rx.test(path))?.[1]) || 'Usa las flechas para recorrer la página y Enter para elegir.';
+export const pageTip = (path) => (PAGE_TIPS.find(([rx]) => rx.test(path))?.[1]) || 'Usa Tab para recorrer la página y Enter para elegir.';
 /** Lo que se dice al activar el narrador con F: lo básico y la página actual, nada más. */
-export const narratorIntro = (path) => `Narrador activado. Muévete con las flechas y elige con Enter. La tecla J abre a Nova. ${pageTip(path)}`;
+export const narratorIntro = (path) => `Narrador activado. Muévete con Tab y elige con Enter. La tecla J abre a Nova. ${pageTip(path)}`;
 
 export function A11yProvider({ children }) {
   const router = useRouter();
@@ -123,8 +173,8 @@ export function A11yProvider({ children }) {
       setVoiceInfo({ name: voice ? `${voice.name} (${voice.lang})` : '', note, ok: speechSupported() });
     });
   }, []);
-  // Los perfiles de texto y controles se retiraron: se limpian si quedaron de una versión anterior.
-  useEffect(() => { document.documentElement.classList.remove('a11y-lectura', 'a11y-nav'); }, []);
+  // Opciones de visualización: se aplican al cargar y cada vez que cambian.
+  useEffect(() => { if (hydrated) applyDisplay(prefs); }, [hydrated, prefs]);
   const savePrefs = useCallback((patch) => setPrefs((cur) => { const next = { ...cur, ...patch }; write(next); return next; }), []);
 
   const announce = useCallback((msg) => { if (live.current) { live.current.textContent = ''; setTimeout(() => { if (live.current) live.current.textContent = msg; }, 30); } }, []);
@@ -170,7 +220,7 @@ export function A11yProvider({ children }) {
   const tipPath = useRef(null); // página cuya guía corta ya se dijo
   const tipWaiting = useRef(false); // al llegar a una página: el narrador espera a que se diga su guía corta
   const startNarrator = useCallback(async (msg) => {
-    savePrefs({ narrador: true, sinAccesibilidad: false }); setNeedsReactivate(false);
+    savePrefs({ narrador: true, sinAccesibilidad: false, lector: false }); setNeedsReactivate(false);
     tipPath.current = location.pathname;
     setNarratorLive(true);
     await say(typeof msg === 'string' ? msg : narratorIntro(location.pathname), 'manual');
@@ -233,14 +283,16 @@ export function A11yProvider({ children }) {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  // ---- Al elegir una vista con el teclado (p. ej. «Ofertas»), el foco va directo al primer artículo ----
+  // ---- Con el narrador: al elegir una vista con Enter (p. ej. «Ofertas»), el foco va directo al primer artículo ----
+  const narratorOn = useRef(false);
+  useEffect(() => { narratorOn.current = narratorLive; }, [narratorLive]);
   // Si la página no tiene productos, va al primer control del contenido.
   useEffect(() => {
     const CARD = '#contenido .pc .pc-name a';
     let timer = 0;
     const focusEl = (el) => { lastNavKey.current = Date.now(); focusNoJump(el); };
     const onKey = (e) => {
-      if (e.key !== 'Enter' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (!narratorOn.current || e.key !== 'Enter' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const link = e.target?.closest?.('a[href]');
       if (!link || link.closest('[role="dialog"]') || link.getAttribute('href').startsWith('#')) return;
       const from = location.href;
@@ -267,50 +319,24 @@ export function A11yProvider({ children }) {
     return () => { clearInterval(timer); document.removeEventListener('keydown', onKey); };
   }, []);
 
-  // ---- Flechas para moverse entre controles ----
-  // Flecha abajo / derecha: siguiente control · flecha arriba / izquierda: anterior (sin Tab ni Shift).
-  // En el asistente y en el catálogo siempre; con el narrador activo, en todas las páginas.
-  // En campos de texto de una línea, arriba / abajo salen del campo (izquierda / derecha mueven el cursor).
+  // ---- Navegación estándar (WCAG 2.1.1, 2.4.3): Tab / Mayús + Tab entre controles; las flechas no se tocan ----
+  // (desplazan la página, mueven el cursor en los campos y eligen opciones dentro de grupos y listas).
+  // Al cambiar de página sin el narrador, el foco pasa al contenido principal: el siguiente Tab empieza ahí
+  // y el lector de pantalla no se queda en el enlace del menú que ya no corresponde.
+  const prevPath = useRef(path);
   useEffect(() => {
-    const onKey = (e) => {
-      if (!e.key.startsWith('Arrow') || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      const el = document.activeElement;
-      const vertical = e.key === 'ArrowDown' || e.key === 'ArrowUp';
-      // (un buscador con sugerencias ya usó la flecha si había a dónde moverse: e.defaultPrevented)
-      const textLine = el?.matches?.('input[type="text"], input[type="search"], input[type="email"], input[type="tel"], input[type="number"], input[type="password"], input:not([type])');
-      const dialog = el?.closest?.('[role="dialog"]');
-      // En ventanas (crear cuenta, iniciar sesión…) arriba / abajo también salen de los campos de texto.
-      if (el && el !== document.body && el.matches(KEEP_ARROWS) && !((narratorLive || dialog) && textLine && vertical)) return;
-      if (el?.closest?.('[role="radiogroup"], [role="listbox"], [role="menu"], [role="tablist"]')) return;
-      const catalog = /^\/(tienda|categoria|ofertas)/.test(path);
-      if (!dialog && !catalog && !narratorLive) return;
-      const scope = dialog || document;
-      // «Saltar al contenido» queda solo para Tab: con las flechas no hace falta y no debe aparecer.
-      // En las tarjetas de producto, las flechas solo pasan por el nombre (con su precio) y «Agregar al carrito»;
-      // favorito y comparar siguen disponibles con Tab.
-      // Con el narrador, Enter sobre el nombre ya agrega al carrito: las flechas pasan de producto en producto
-      // (el botón «Agregar al carrito» sigue con Tab).
-      // En el carrito, igual: del artículo se baja directo a «Eliminar» (la cantidad sigue con Tab).
-      const skip = narratorLive ? '.skip-link, .pc .pc-fav, .pc .pc-cmp, .pc .pc-add, .cart-qty *, .af-eye' : '.skip-link, .pc .pc-fav, .pc .pc-cmp, .af-eye';
-      const list = focusables(scope).filter((x) => !x.matches(skip));
-      if (!list.length) return;
-      const fwd = e.key === 'ArrowDown' || e.key === 'ArrowRight';
-      const i = list.indexOf(el);
-      if (i < 0 && (!el || el === document.body) && !narratorLive && !dialog) return; // sin foco y sin narrador: las flechas desplazan la página
-      // Sin foco previo, la primera flecha va directo a «Inicio» en la barra de navegación.
-      const start = !dialog && list.find((x) => x.matches('[data-a11y-start]'));
-      let next = i < 0 ? (start || list[fwd ? 0 : list.length - 1]) : list[fwd ? Math.min(i + 1, list.length - 1) : Math.max(i - 1, 0)];
-      // Después del último producto (nada más en el contenido) se vuelve a la barra, a «Ofertas»,
-      // en vez de pasar a «Hablar con Nova» o al pie de página.
-      const end = !dialog && list.find((x) => x.matches('[data-a11y-end]'));
-      if (fwd && (end || start) && el?.closest?.('#contenido .pc') && !next?.closest?.('#contenido')) next = end || start;
-      // La flecha nunca desplaza la página por sí sola (tampoco al llegar al primer o último control).
-      e.preventDefault();
-      if (next && next !== el) { lastNavKey.current = Date.now(); focusNoJump(next); }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [path, narratorLive]);
+    if (prevPath.current === path) return; // primera carga: no se mueve el foco (Tab empieza en «Saltar al contenido»)
+    prevPath.current = path;
+    if (narratorLive) return; // el narrador lleva el foco al primer producto (efecto de arriba)
+    const t = setTimeout(() => {
+      const ae = document.activeElement;
+      const main = document.getElementById('contenido');
+      if (!main || ae?.closest?.('[role="dialog"], #contenido')) return;
+      if (!ae || ae === document.body || !document.contains(ae) || ae.closest('header, .shop-header, .as-side, nav')) main.focus({ preventScroll: true });
+    }, 150);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path]);
 
   // ---- Nova: conversación por voz (sin manos) ----
   // Nova saluda; suena un tono cuando es tu turno; envía la pregunta cuando dejas de hablar 3 s;
@@ -515,7 +541,7 @@ export function A11yProvider({ children }) {
       }
       if (/^(no|nop|todavia no|aun no|ahora no|mejor no|seguir comprando)\b/.test(a)) return go('/tienda/', 'Está bien. Te llevo a la tienda para que sigas comprando.');
       if (/(eliminar|elimina|quitar|quita|borrar|borra|sacar)/.test(a)) {
-        return novaSpeakThenListen('Para eliminar un artículo, apaga el micrófono con la tecla J, baja con la flecha hasta Eliminar y presiona Enter. ¿Quisiera proceder con el pago? Diga sí o no.');
+        return novaSpeakThenListen('Para eliminar un artículo, apaga el micrófono con la tecla J, avanza con Tab hasta Eliminar y presiona Enter. ¿Quisiera proceder con el pago? Diga sí o no.');
       }
       return novaSpeakThenListen('No te entendí. ¿Quisiera proceder con el pago? Diga sí o no.');
     }
@@ -809,7 +835,7 @@ export function A11yProvider({ children }) {
         const pass = await waitForEl('#af-pass');
         pass?.focus({ preventScroll: true });
         await say(mode === 'register'
-          ? 'Ahora escribe tu contraseña con el teclado, de al menos 8 caracteres. Por seguridad no se dicta. Luego baja con la flecha, confírmala y pulsa Enter. Tu cuenta se activará al instante, sin código.'
+          ? 'Ahora escribe tu contraseña con el teclado, de al menos 8 caracteres. Por seguridad no se dicta. Luego pulsa Tab, confírmala y pulsa Enter. Tu cuenta se activará al instante, sin código.'
           : 'Ahora escribe tu contraseña con el teclado y pulsa Enter. Por seguridad no se dicta.', 'manual', { rate: NOVA_RATE });
       }
     } finally { d.on = false; d.rec = null; setDictating(false); }
@@ -866,7 +892,7 @@ export function A11yProvider({ children }) {
       if (next) { lastNavKey.current = Date.now(); focusNoJump(next); return; } // el narrador lee el producto siguiente
       // Era el último producto: a «Ofertas» en la barra de navegación.
       const end = document.querySelector('[data-a11y-end]') || document.querySelector('[data-a11y-start]');
-      say('Ya no hay más productos en esta pagina. Estás en Ofertas, en el menú. Presiona Enter para ver las ofertas, o muévete con las flechas.', 'manual');
+      say('Ya no hay más productos en esta pagina. Estás en Ofertas, en el menú. Presiona Enter para ver las ofertas, o muévete con Tab.', 'manual');
       if (end) focusNoJump(end);
     };
     document.addEventListener('keydown', onKey, true);
@@ -984,13 +1010,13 @@ export function A11yProvider({ children }) {
     window.addEventListener('nt:field-error', onErr);
     return () => window.removeEventListener('nt:field-error', onErr);
   }, [narratorLive, say]);
-  // Tecla G en el pago: retoma la guía por voz si se canceló (vuelve a empezar el paso en el que estás).
+  // Alt + G en el pago: retoma la guía por voz si se canceló (vuelve a empezar el paso en el que estás).
+  // Lleva Alt para no ser un atajo de una sola letra (WCAG 2.1.4).
   useEffect(() => {
     if (!narratorLive) return;
     const onKey = (e) => {
-      if (e.key.toLowerCase() !== 'g' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
+      if (e.key.toLowerCase() !== 'g' || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
       if (!location.pathname.startsWith('/checkout') || dictRef.current.on || assistantOpen) return;
-      if (e.target?.matches?.('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"]')) return;
       e.preventDefault();
       stopSpeaking();
       setGuideTick((n) => n + 1);
@@ -1057,7 +1083,7 @@ export function A11yProvider({ children }) {
         if (a === null) return;
         si = /^(si|sip|claro|confirmo|confirmar|dale|ok|de acuerdo|acepto)\b/.test(a) ? true : /^no\b/.test(a) ? false : null;
       }
-      if (!si || !alive) { if (si === false) await talk('No confirmé el pedido. Puedes revisar los datos con las flechas y confirmar con el botón Confirmar pedido, o pulsar G para que te vuelva a guiar.'); return; }
+      if (!si || !alive) { if (si === false) await talk('No confirmé el pedido. Puedes revisar los datos con Tab y confirmar con el botón Confirmar pedido, o pulsar Alt más G para que te vuelva a guiar.'); return; }
       await talk('Procesando el pago.');
       document.querySelector('.co-next')?.click();
       for (let t = 0; alive && !document.querySelector('#ok-title') && t < 150; t++) {
@@ -1125,11 +1151,14 @@ export function A11yProvider({ children }) {
   }, [narratorLive, cart, removeFromCart, say, endNova]);
 
   // ---- Atajos globales: Alt + J (Nova) y Alt + A (asistente) ----
+  // WCAG 2.1.4: la J sola solo funciona con el narrador de la tienda activo (al apagarlo se desactiva)
+  // y nunca para quien eligió «Uso un lector de pantalla» (sus lectores usan las letras para navegar).
   useEffect(() => {
     const onKey = (e) => {
       const k = e.key.toLowerCase();
       // J (fuera de campos de texto): abre o cierra «Hablar con Nova», con el micrófono encendido.
       if (k === 'j' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat && !e.defaultPrevented) {
+        if (!narratorLive || prefs.lector) return;
         const typing = e.target?.matches?.('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"]');
         if (!typing) { e.preventDefault(); pressJ(); }
         return;
@@ -1140,7 +1169,7 @@ export function A11yProvider({ children }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [toggleNova, pressJ]);
+  }, [toggleNova, pressJ, narratorLive, prefs.lector]);
   useEffect(() => () => { try { novaRef.current.rec?.abort(); } catch {} stopSpeaking(); }, []);
 
   // «Restaurar vista habitual»: apaga ambos perfiles y el narrador.
@@ -1153,7 +1182,8 @@ export function A11yProvider({ children }) {
     nova, startNova, endNova, toggleNova, retryListen, pressJ, dictateForm, stopDictation, dictating, dictInfo,
     // Se muestran los botones de accesibilidad salvo que haya respondido «No» (y el narrador esté apagado).
     showA11yUi: !prefs.sinAccesibilidad || narratorLive,
-  }), [dictInfo, dictateForm, stopDictation, dictating, pressJ, retryListen, prefs, savePrefs, hydrated, assistantOpen, voiceInfo, reading, say, stopReading, readGuide, readPage, readProduct, product, narratorLive, needsReactivate, startNarrator, muteNarrator, restore, nova, startNova, endNova, toggleNova]);
+    announce,
+  }), [announce, dictInfo, dictateForm, stopDictation, dictating, pressJ, retryListen, prefs, savePrefs, hydrated, assistantOpen, voiceInfo, reading, say, stopReading, readGuide, readPage, readProduct, product, narratorLive, needsReactivate, startNarrator, muteNarrator, restore, nova, startNova, endNova, toggleNova]);
 
   return (
     <Ctx.Provider value={value}>
