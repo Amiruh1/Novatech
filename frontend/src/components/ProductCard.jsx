@@ -67,7 +67,7 @@ export default function ProductCard({ p, compact = false }) {
         {offer && <span className="pc-offer-tag">Con descuento</span>}
         {p.stock === 0 ? <span className="badge bad">Agotado</span> : p.stock <= 3 ? <span className="badge pendiente">¡Últimas {p.stock}!</span> : null}
         {!compact && (
-          <button className="btn btn-primary pc-add" disabled={!p.stock} onClick={() => addToCart(p)} data-a11y={`Agregar ${p.nombre} al carrito`}>
+          <button className="btn btn-primary pc-add" disabled={!p.stock} onClick={() => addToCart(p)} aria-label={p.stock ? `Agregar ${p.nombre} al carrito` : `${p.nombre}: sin stock`} data-a11y={`Agregar ${p.nombre} al carrito`}>
             <Icon name="cart" size={17} /> {p.stock ? 'Agregar al carrito' : 'Sin stock'}
           </button>
         )}
