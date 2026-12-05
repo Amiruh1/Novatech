@@ -16,7 +16,8 @@ const BENEFITS = [
   { icon: 'card', title: 'Pagos seguros', text: 'Tarjeta, Yape y transferencia' },
 ];
 
-const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Sin animaciones: preferencia del sistema o la opción «Sin animaciones» de la tienda (WCAG 2.2.2).
+const reducedMotion = () => typeof window !== 'undefined' && (window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('a11y-quieto'));
 
 /** Carrusel: primero el banner de la marca y después los banners creados en el panel. */
 function HeroBanner({ banners }) {
