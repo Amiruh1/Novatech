@@ -63,7 +63,7 @@ export default function Navbar() {
             <Icon name="a11y" size={22} /><span>Accesibilidad</span>
           </button>}
           <div className="menu-wrap">
-            <button className="sh-acc-btn" aria-haspopup="menu" aria-expanded={menu === 'cuenta'} onClick={user ? toggle('cuenta') : () => setAuthOpen('login')}>
+            <button className="sh-acc-btn" aria-expanded={menu === 'cuenta'} onClick={user ? toggle('cuenta') : () => setAuthOpen('login')}>
               <span className="sh-acc-icon"><Icon name="user" size={20} /></span>
               <span className="sh-acc-copy">
                 <small>{user ? 'Bienvenido' : 'Mi cuenta'}</small>
@@ -71,13 +71,13 @@ export default function Navbar() {
               </span>
             </button>
             {menu === 'cuenta' && user && (
-              <div className="dropdown right" role="menu">
-                <Link role="menuitem" href="/mis-compras/"><Icon name="package" size={16} /> Mis compras</Link>
-                <Link role="menuitem" href="/favoritos/"><Icon name="heart" size={16} /> Favoritos ({favs.length})</Link>
-                <Link role="menuitem" href="/comparar/"><Icon name="layers" size={16} /> Comparador</Link>
-                {user.rol === 'admin' && <Link role="menuitem" href="/empresa/dashboard/"><Icon name="grid" size={16} /> Panel empresa</Link>}
-                <Link role="menuitem" href="/configuracion/"><Icon name="user" size={16} /> Mi cuenta</Link>
-                <button role="menuitem" className="danger" onClick={() => { setMenu(null); logout(); }}><Icon name="logout" size={16} /> Cerrar sesión</button>
+              <div className="dropdown right">
+                <Link href="/mis-compras/"><Icon name="package" size={16} /> Mis compras</Link>
+                <Link href="/favoritos/"><Icon name="heart" size={16} /> Favoritos ({favs.length})</Link>
+                <Link href="/comparar/"><Icon name="layers" size={16} /> Comparador</Link>
+                {user.rol === 'admin' && <Link href="/empresa/dashboard/"><Icon name="grid" size={16} /> Panel empresa</Link>}
+                <Link href="/configuracion/"><Icon name="user" size={16} /> Mi cuenta</Link>
+                <button type="button" className="danger" onClick={() => { setMenu(null); logout(); }}><Icon name="logout" size={16} /> Cerrar sesión</button>
               </div>
             )}
           </div>
