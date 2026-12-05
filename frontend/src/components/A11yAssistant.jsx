@@ -1,17 +1,20 @@
 'use client';
 // Asistente de accesibilidad: aparece al abrir o recargar la página (no al navegar entre secciones).
-// Cuatro respuestas: lector de pantalla propio · visión reducida (opciones de visualización) ·
-// narrador de la tienda (F) · no necesita ayuda (Escape).
+// Tres respuestas: visión reducida (opciones de visualización) · narrador de la tienda (F) ·
+// no necesita ayuda (Escape). Al cerrarse, el foco pasa a «Inicio» del menú principal.
 // Teclas dentro del asistente (solo mientras está abierto, WCAG 2.1.4): F narrador · K o Escape cerrar.
 import { useEffect, useRef, useState } from 'react';
 import { useA11y, focusables, TEXT_SIZES, RESET_DISPLAY } from '@/context/A11yContext';
 import { lockScroll } from '@/lib/scrollLock';
 import Icon from './Icon';
 
-const INTRO = 'Bienvenido a NovaTech. ¿Necesita ayuda de accesibilidad? Elija con Tab y Enter: uso un lector de pantalla, veo poco, o activar el narrador de la tienda con la tecla F. Si no la necesita, pulse Escape.';
+const INTRO = 'Bienvenido a NovaTech. ¿Necesita ayuda de accesibilidad? Elija con Tab y Enter: veo poco, o activar el narrador de la tienda con la tecla F. Si no la necesita, pulse Escape.';
 // Teclas de la tienda. Navegación estándar: Tab, Mayús + Tab, Enter, Espacio, flechas y Escape.
 export const KEYS = [
   ['Tab', 'Ir al siguiente enlace, botón o campo'],
+  ['Tab en el menú', 'Recorre Inicio, Tienda, Ofertas y las categorías en ciclo; Enter abre la sección y lleva al primer producto'],
+  ['Tab en los productos', 'Pasa por cada producto y su botón «Agregar al carrito»; tras el último vuelve al primero'],
+  ['Escape en el menú o los productos', 'Salir del ciclo y seguir por el resto de la página'],
   ['Mayús + Tab', 'Volver al anterior'],
   ['Enter', 'Activar enlaces y botones'],
   ['Espacio', 'Activar botones y marcar casillas'],
@@ -79,10 +82,15 @@ export default function A11yAssistant() {
     const unlock = lockScroll(); // la página de atrás no se mueve (también en el iPhone)
     const t = setTimeout(() => ref.current?.querySelector('[data-autofocus]')?.focus(), 60);
     // Presentación breve en voz. Si el navegador aún no permite hablar, se dirá con la primera tecla.
-    // Con su propio lector de pantalla no se habla (serían dos voces a la vez): el lector lee la ventana.
-    introDone.current = !!a.prefs.lector;
-    if (!a.prefs.lector) a.say(INTRO, 'manual', { silent: true }).then((ok) => { if (ok) introDone.current = true; });
-    return () => { clearTimeout(t); unlock(); lastFocus.current?.focus?.({ preventScroll: true }); };
+    introDone.current = false;
+    a.say(INTRO, 'manual', { silent: true }).then((ok) => { if (ok) introDone.current = true; });
+    // Al cerrar, el foco va a «Inicio» del menú principal (desde ahí Tab recorre el menú en ciclo).
+    // Si el menú no se ve (pantallas pequeñas), vuelve a donde estaba.
+    return () => {
+      clearTimeout(t); unlock();
+      const start = [...document.querySelectorAll('.sh-links [data-a11y-start]')].find((x) => x.offsetParent);
+      (start || lastFocus.current)?.focus?.({ preventScroll: true });
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -101,12 +109,6 @@ export default function A11yAssistant() {
   const decline = () => close(true);
   // F: activa el narrador y dice solo lo básico y lo de esta página (no la guía completa).
   const activate = () => { close(); a.startNarrator(); };
-  // Lector de pantalla propio: la tienda no habla ni usa letras sueltas; no se vuelve a preguntar.
-  const useReader = () => {
-    if (a.narratorLive) a.muteNarrator();
-    close(false, { lector: true, sinAccesibilidad: false, ocultarAsistente: true });
-    setTimeout(() => a.announce('Listo. La tienda no usará su propia voz. Navegue con Tab. Alt más J abre a Nova y Alt más A estas opciones.'), 300);
-  };
   // Visión reducida: muestra las opciones de visualización en esta misma ventana.
   const showVision = () => {
     a.stopReading();
@@ -160,11 +162,7 @@ export default function A11yAssistant() {
         ) : (
           <>
             <div className="ax-answer">
-              <button type="button" className="ax-guide ax-guide-sm" onClick={useReader} data-autofocus>
-                <span className="ax-guide-icon" aria-hidden="true"><Icon name="keyboard" size={20} /></span>
-                <span className="ax-guide-copy"><b>Uso un lector de pantalla</b><small>NVDA, JAWS, VoiceOver o TalkBack: la tienda no hablará por su cuenta</small></span>
-              </button>
-              <button type="button" className="ax-guide ax-guide-sm" onClick={showVision}>
+              <button type="button" className="ax-guide ax-guide-sm" onClick={showVision} data-autofocus>
                 <span className="ax-guide-icon" aria-hidden="true"><Icon name="eye" size={20} /></span>
                 <span className="ax-guide-copy"><b>Veo poco</b><small>Texto más grande, alto contraste y foco resaltado</small></span>
               </button>
@@ -177,7 +175,7 @@ export default function A11yAssistant() {
             </div>
             <p className="ax-tip"><Icon name="mic" size={15} /> En cualquier página, <kbd>Alt</kbd> + <kbd>J</kbd> abre «Hablar con Nova» con el micrófono encendido.</p>
 
-            {!a.prefs.lector && (
+            {(
               <p className={`ax-voice ${a.voiceInfo.ok ? '' : 'bad'}`}>
                 <Icon name="volume" size={15} />
                 {!a.voiceInfo.ok ? 'Tu navegador no permite la lectura por voz; la guía escrita sigue disponible.'
