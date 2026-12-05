@@ -23,13 +23,12 @@ const KEY = 'nt_a11y';
 // sinAccesibilidad: respondió «No» a «¿Usted es una persona con discapacidad visual?»: se ocultan el botón
 // «Accesibilidad» y «Escuchar producto» (Alt + A sigue abriendo el asistente; con F vuelven a aparecer).
 // Visión reducida (WCAG 1.4.4, 1.4.6, 1.4.12, 2.4.7, 2.5.5, 2.3.3): texto (100 a 200 %), alto contraste,
-// foco y controles grandes, espaciado del texto y sin animaciones. lector: usa su propio lector de pantalla
-// (NVDA, JAWS, VoiceOver…): la tienda no habla por su cuenta ni usa atajos de una sola letra.
+// foco y controles grandes, espaciado del texto y sin animaciones.
 export const TEXT_SIZES = [100, 125, 150, 200];
 const DISPLAY = { texto: 100, contraste: false, foco: false, espaciado: false, quieto: false };
-const DEFAULTS = { narrador: false, ocultarAsistente: false, sinAccesibilidad: false, lector: false, ...DISPLAY };
-const BOOLS = ['ocultarAsistente', 'sinAccesibilidad', 'lector', 'contraste', 'foco', 'espaciado', 'quieto'];
-// Se guardan «No volver a preguntar», la respuesta «No», el lector de pantalla y las opciones de visualización.
+const DEFAULTS = { narrador: false, ocultarAsistente: false, sinAccesibilidad: false, ...DISPLAY };
+const BOOLS = ['ocultarAsistente', 'sinAccesibilidad', 'contraste', 'foco', 'espaciado', 'quieto'];
+// Se guardan «No volver a preguntar», la respuesta «No» y las opciones de visualización.
 const read = () => {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -220,7 +219,7 @@ export function A11yProvider({ children }) {
   const tipPath = useRef(null); // página cuya guía corta ya se dijo
   const tipWaiting = useRef(false); // al llegar a una página: el narrador espera a que se diga su guía corta
   const startNarrator = useCallback(async (msg) => {
-    savePrefs({ narrador: true, sinAccesibilidad: false, lector: false }); setNeedsReactivate(false);
+    savePrefs({ narrador: true, sinAccesibilidad: false }); setNeedsReactivate(false);
     tipPath.current = location.pathname;
     setNarratorLive(true);
     await say(typeof msg === 'string' ? msg : narratorIntro(location.pathname), 'manual');
@@ -292,17 +291,20 @@ export function A11yProvider({ children }) {
     let timer = 0;
     const focusEl = (el) => { lastNavKey.current = Date.now(); focusNoJump(el); };
     const onKey = (e) => {
-      if (!narratorOn.current || e.key !== 'Enter' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key !== 'Enter' || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const link = e.target?.closest?.('a[href]');
       if (!link || link.closest('[role="dialog"]') || link.getAttribute('href').startsWith('#')) return;
+      // Sin el narrador, solo desde el menú principal o el de categorías (Inicio, Tienda, Ofertas, categorías…).
+      if (!narratorOn.current && !link.closest('.sh-links, .sh-cat-drop')) return;
       const from = location.href;
-      const old = new Set(document.querySelectorAll(CARD));
+      const same = link.href === from; // la sección que ya está abierta: directo a su primer producto
+      const old = new Set(same ? [] : document.querySelectorAll(CARD));
       const t0 = Date.now();
       clearInterval(timer);
       timer = setInterval(() => {
         const waited = Date.now() - t0;
         if (waited > 6000) return clearInterval(timer);
-        if (location.href === from) return; // aún no cambió de página
+        if (!same && location.href === from) return; // aún no cambió de página
         const card = [...document.querySelectorAll(CARD)].find((x) => !old.has(x));
         if (card) { clearInterval(timer); focusEl(card); return; }
         // Sin productos tras 1,5 s (y sin nada cargando): primer control del contenido.
@@ -337,6 +339,61 @@ export function A11yProvider({ children }) {
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
+
+  // ---- Recorrido en ciclo con Tab ----
+  // Menú principal: Tab y Mayús + Tab giran entre Inicio, Tienda, Ofertas y las categorías; después de la
+  // última vuelve a Inicio. Productos: Tab pasa por el nombre de cada producto y su botón «Agregar al carrito»
+  // (salta favoritos y comparar); después del último vuelve al primero. Escape sale del ciclo (WCAG 2.1.2:
+  // se avisa cómo salir) y Tab recorre la página completa hasta que el foco sale de esa zona.
+  useEffect(() => {
+    let free = null; // zona donde se pulsó Escape
+    let zoneNow = null;
+    const zoneOf = (el) => (el?.closest?.('.sh-links') ? 'menu' : el?.closest?.('#contenido .pc') ? 'products' : null);
+    const listFor = (zone) => (zone === 'menu'
+      ? [...document.querySelectorAll('.sh-links a[href]')].filter(visible)
+      : [...document.querySelectorAll('#contenido .pc')].filter(visible)
+        .flatMap((c) => [c.querySelector('.pc-name a'), c.querySelector('.pc-add:not([disabled])')]).filter(Boolean));
+    const HINT = {
+      menu: 'Menú principal. Tab recorre Inicio, Tienda, Ofertas y las categorías. Enter abre la sección. Escape para salir del menú.',
+      products: 'Productos. Tab pasa por cada producto y su botón Agregar al carrito. Escape para recorrer el resto de la página.',
+    };
+    const onFocus = (e) => {
+      const z = zoneOf(e.target);
+      if (free && z !== free) free = null;
+      if (z && z !== zoneNow && !narratorOn.current) announce(HINT[z]); // el narrador ya lee cada elemento
+      zoneNow = z;
+    };
+    const onKey = (e) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      const el = document.activeElement;
+      const zone = zoneOf(el);
+      if (!zone || el.closest('[role="dialog"]')) return;
+      if (e.key === 'Escape' && free !== zone) {
+        free = zone;
+        announce(zone === 'menu' ? 'Saliste del menú. Tab avanza por el resto de la página.' : 'Saliste de los productos. Tab avanza por el resto de la página.');
+        return;
+      }
+      if (e.key !== 'Tab' || free === zone) return;
+      const list = listFor(zone);
+      if (list.length < 2) return;
+      const n = list.length;
+      let i = list.indexOf(el);
+      let next;
+      if (i >= 0) next = list[(i + (e.shiftKey ? -1 : 1) + n) % n];
+      else { // favoritos o comparar de una tarjeta: al nombre de esa tarjeta (o al anterior con Mayús)
+        i = list.findIndex((x) => x.closest('.pc') === el.closest('.pc'));
+        if (i < 0) return;
+        next = e.shiftKey ? list[(i - 1 + n) % n] : list[i];
+      }
+      e.preventDefault();
+      lastNavKey.current = Date.now(); // el narrador lee el elemento al que se llega
+      focusNoJump(next);
+    };
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('focusin', onFocus); document.removeEventListener('keydown', onKey, true); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---- Nova: conversación por voz (sin manos) ----
   // Nova saluda; suena un tono cuando es tu turno; envía la pregunta cuando dejas de hablar 3 s;
@@ -1151,14 +1208,13 @@ export function A11yProvider({ children }) {
   }, [narratorLive, cart, removeFromCart, say, endNova]);
 
   // ---- Atajos globales: Alt + J (Nova) y Alt + A (asistente) ----
-  // WCAG 2.1.4: la J sola solo funciona con el narrador de la tienda activo (al apagarlo se desactiva)
-  // y nunca para quien eligió «Uso un lector de pantalla» (sus lectores usan las letras para navegar).
+  // WCAG 2.1.4: la J sola solo funciona con el narrador de la tienda activo (al apagarlo se desactiva).
   useEffect(() => {
     const onKey = (e) => {
       const k = e.key.toLowerCase();
       // J (fuera de campos de texto): abre o cierra «Hablar con Nova», con el micrófono encendido.
       if (k === 'j' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat && !e.defaultPrevented) {
-        if (!narratorLive || prefs.lector) return;
+        if (!narratorLive) return;
         const typing = e.target?.matches?.('input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"]');
         if (!typing) { e.preventDefault(); pressJ(); }
         return;
@@ -1169,7 +1225,7 @@ export function A11yProvider({ children }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [toggleNova, pressJ, narratorLive, prefs.lector]);
+  }, [toggleNova, pressJ, narratorLive]);
   useEffect(() => () => { try { novaRef.current.rec?.abort(); } catch {} stopSpeaking(); }, []);
 
   // «Restaurar vista habitual»: apaga ambos perfiles y el narrador.
