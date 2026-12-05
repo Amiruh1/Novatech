@@ -262,7 +262,7 @@ export default function AuthModal() {
             {err && <p className="err" role="alert">{err}</p>}
 
             <button className="btn btn-primary af-submit" disabled={busy}>
-              {busy ? <><span className="spinner" aria-hidden="true" /> Procesando…</> : isForgot ? (step === 1 ? 'Enviar código' : 'Cambiar contraseña') : regCode ? 'Verificar y crear cuenta' : authOpen === 'register' ? 'Enviar código' : empresa ? 'Ingresar al panel' : title}
+              {busy ? <><span className="spinner" aria-hidden="true" /> Procesando…</> : isForgot ? (step === 1 ? 'Enviar código' : 'Cambiar contraseña') : regCode ? 'Verificar y crear cuenta' : authOpen === 'register' ? 'Crear cuenta' : empresa ? 'Ingresar al panel' : title}
               {!busy && <Icon name="arrow-right" size={17} />}
             </button>
           </form>
